@@ -40,6 +40,7 @@ const endlessBtn = document.getElementById('endless-btn');
 const startBtn = document.getElementById('start-btn');
 const shareBtn = document.getElementById('share-btn');
 const pauseBtn = document.getElementById('pause-btn');
+const mobilePauseBtn = document.getElementById('mobile-pause-btn');
 const muteBtn = document.getElementById('mute-btn');
 const dpadEl = document.getElementById('dpad');
 const dpadToggleBtn = document.getElementById('dpad-toggle-btn');
@@ -981,7 +982,7 @@ function openNextUpgradeChoice() {
   state = 'choosing';
   isPostUpgradeReady = false;
   syncPlayingTouchLock();
-  pauseBtn.disabled = true;
+  syncPauseButtons();
 
   const boostSuffix = boosted ? ' · 高阶概率 ×1.5' : '';
   upgradeBadgeEl.textContent = source === 'chest'
@@ -1117,6 +1118,7 @@ function initGameData() {
 
   spawnFood();
   syncDifficultyUI();
+  syncPauseButtons();
   updateHUD();
   renderLegend();
   renderBuffBar();
@@ -1130,8 +1132,7 @@ function startGame() {
   syncPlayingTouchLock();
   stepAccumulator = 0;
   lastFrameTime = performance.now();
-  pauseBtn.disabled = false;
-  pauseBtn.textContent = '暂停';
+  syncPauseButtons();
   if (modeSelectorEl) modeSelectorEl.classList.add('hidden');
   overlayTipsEl.classList.add('hidden');
   if (pauseUpgradesEl) pauseUpgradesEl.classList.add('hidden');
@@ -1164,8 +1165,7 @@ function continueEndlessMode() {
   if (!food) {
     spawnFood();
   }
-  pauseBtn.disabled = false;
-  pauseBtn.textContent = '暂停';
+  syncPauseButtons();
   if (modeSelectorEl) modeSelectorEl.classList.add('hidden');
   if (pauseUpgradesEl) pauseUpgradesEl.classList.add('hidden');
   endlessBtn.classList.add('hidden');
@@ -1220,6 +1220,26 @@ function renderPauseUpgrades() {
   `;
 }
 
+function syncPauseButtons() {
+  const canToggle = state === 'running' || state === 'paused';
+  const isPaused = state === 'paused';
+  if (pauseBtn) {
+    pauseBtn.disabled = !canToggle;
+    pauseBtn.textContent = isPaused ? '继续' : '暂停';
+    if (typeof pauseBtn.setAttribute === 'function') {
+      pauseBtn.setAttribute('aria-label', isPaused ? '继续游戏' : '暂停或继续游戏');
+    }
+  }
+  if (mobilePauseBtn) {
+    mobilePauseBtn.disabled = !canToggle;
+    mobilePauseBtn.textContent = isPaused ? '▶ 继续' : '⏸ 暂停';
+    mobilePauseBtn.classList.toggle('is-paused', isPaused);
+    if (typeof mobilePauseBtn.setAttribute === 'function') {
+      mobilePauseBtn.setAttribute('aria-label', isPaused ? '继续游戏' : '暂停游戏');
+    }
+  }
+}
+
 function pauseGame(
   title = '已暂停',
   desc = '按空格键或点击下方按钮继续挑战。'
@@ -1227,8 +1247,7 @@ function pauseGame(
   state = 'paused';
   isPostUpgradeReady = false;
   syncPlayingTouchLock();
-  pauseBtn.disabled = false;
-  pauseBtn.textContent = '继续';
+  syncPauseButtons();
   renderPauseUpgrades();
   showOverlay(title, desc, '继续游戏', {
     showTips: false,
@@ -1244,8 +1263,7 @@ function pauseAfterUpgrade(chosen) {
   state = 'paused';
   isPostUpgradeReady = true;
   syncPlayingTouchLock();
-  pauseBtn.disabled = false;
-  pauseBtn.textContent = '继续';
+  syncPauseButtons();
   renderPauseUpgrades();
   showOverlay(
     `✦ 已获得「${chosen.name}」`,
@@ -1270,7 +1288,7 @@ function togglePause() {
     syncPlayingTouchLock();
     stepAccumulator = 0;
     lastFrameTime = performance.now();
-    pauseBtn.textContent = '暂停';
+    syncPauseButtons();
     if (pauseUpgradesEl) pauseUpgradesEl.classList.add('hidden');
     overlayEl.classList.remove('post-upgrade-ready');
     overlayEl.classList.add('hidden');
@@ -1389,8 +1407,7 @@ function endGame(won = false) {
   state = won ? 'won' : 'gameover';
   isPostUpgradeReady = false;
   syncPlayingTouchLock();
-  pauseBtn.disabled = true;
-  pauseBtn.textContent = '暂停';
+  syncPauseButtons();
   upgradeOverlayEl.classList.add('hidden');
   levelBannerEl.classList.add('hidden');
   levelBannerEl.classList.remove('mutator');
@@ -2374,6 +2391,9 @@ if (modeHardBtn) modeHardBtn.addEventListener('click', () => setDifficulty('hard
 endlessBtn.addEventListener('click', continueEndlessMode);
 shareBtn.addEventListener('click', copyShareStats);
 pauseBtn.addEventListener('click', togglePause);
+if (mobilePauseBtn) {
+  mobilePauseBtn.addEventListener('click', togglePause);
+}
 
 if (legendToggleBtn) {
   legendToggleBtn.addEventListener('click', toggleMobileLegend);
@@ -2426,8 +2446,8 @@ function syncDpadVisibility() {
   }
   if (mobileControlHintEl) {
     mobileControlHintEl.textContent = dpadVisible
-      ? '支持全屏滑动或下方按键控蛇'
-      : '纯滑屏模式 · 全屏任意位置滑动转向';
+      ? '滑屏/按键 · 点棋盘暂停'
+      : '纯滑屏 · 点棋盘暂停';
   }
 }
 
@@ -2458,8 +2478,15 @@ bindDpadButton('dpad-left', { x: -1, y: 0 });
 bindDpadButton('dpad-right', { x: 1, y: 0 });
 
 const SWIPE_THRESHOLD = 18;
+const TAP_MAX_DISTANCE = 10;
 let touchStart = null;
+let touchOrigin = null;
 let touchSwiped = false;
+let touchExceedsTap = false;
+let touchStartedOnBoard = false;
+let touchStartState = null;
+let lastCanvasPointerType = null;
+let canvasPointerDownPos = null;
 
 function isTouchControlTarget(target) {
   return Boolean(
@@ -2467,6 +2494,15 @@ function isTouchControlTarget(target) {
     typeof target.closest === 'function' &&
     target.closest('button, a, input, select, textarea')
   );
+}
+
+function isBoardTouchTarget(target) {
+  if (!target || isTouchControlTarget(target)) return false;
+  if (typeof canvas !== 'undefined' && target === canvas) return true;
+  if (typeof target.closest === 'function') {
+    return Boolean(target.closest('.board-stage, #game-canvas'));
+  }
+  return false;
 }
 
 function canSwipeSteer() {
@@ -2480,28 +2516,46 @@ function applySwipeDirection(dir) {
   queueDirection(dir);
 }
 
+function resetTouchGesture() {
+  touchStart = null;
+  touchOrigin = null;
+  touchSwiped = false;
+  touchExceedsTap = false;
+  touchStartedOnBoard = false;
+  touchStartState = null;
+}
+
 document.addEventListener('touchstart', (e) => {
-  if (!canSwipeSteer() || e.touches.length !== 1 || isTouchControlTarget(e.target)) {
-    touchStart = null;
-    touchSwiped = false;
+  if (!canSwipeSteer() || !e.touches || e.touches.length !== 1 || isTouchControlTarget(e.target)) {
+    resetTouchGesture();
     return;
   }
-  touchStart = {
-    x: e.touches[0].clientX,
-    y: e.touches[0].clientY
-  };
+  const tx = e.touches[0].clientX;
+  const ty = e.touches[0].clientY;
+  touchStart = { x: tx, y: ty };
+  touchOrigin = { x: tx, y: ty };
   touchSwiped = false;
+  touchExceedsTap = false;
+  touchStartedOnBoard = state === 'running' && isBoardTouchTarget(e.target);
+  touchStartState = state;
 }, { passive: true });
 
 document.addEventListener('touchmove', (e) => {
   if (!canSwipeSteer()) return;
   if (!isTouchControlTarget(e.target)) {
-    e.preventDefault();
+    if (e.cancelable !== false && typeof e.preventDefault === 'function') {
+      e.preventDefault();
+    }
   }
-  if (!touchStart || e.touches.length !== 1) return;
+  if (!touchStart || !e.touches || e.touches.length !== 1) return;
 
   const curX = e.touches[0].clientX;
   const curY = e.touches[0].clientY;
+
+  if (touchOrigin && Math.hypot(curX - touchOrigin.x, curY - touchOrigin.y) >= TAP_MAX_DISTANCE) {
+    touchExceedsTap = true;
+  }
+
   const dx = curX - touchStart.x;
   const dy = curY - touchStart.y;
 
@@ -2515,28 +2569,75 @@ document.addEventListener('touchmove', (e) => {
   // 重置滑动锚点，支持不抬手连续拐弯且划出场地外依然稳定响应
   touchStart = { x: curX, y: curY };
   touchSwiped = true;
+  touchExceedsTap = true;
 }, { passive: false });
 
 document.addEventListener('touchend', (e) => {
-  if (canSwipeSteer() && touchStart && !touchSwiped && e.changedTouches.length > 0) {
-    const dx = e.changedTouches[0].clientX - touchStart.x;
-    const dy = e.changedTouches[0].clientY - touchStart.y;
-    if (Math.max(Math.abs(dx), Math.abs(dy)) >= SWIPE_THRESHOLD) {
+  const hasChangedTouch = Boolean(e.changedTouches && e.changedTouches.length > 0);
+  if (canSwipeSteer() && touchStart && hasChangedTouch) {
+    const endX = e.changedTouches[0].clientX;
+    const endY = e.changedTouches[0].clientY;
+    const dx = endX - touchStart.x;
+    const dy = endY - touchStart.y;
+
+    if (!touchSwiped && Math.max(Math.abs(dx), Math.abs(dy)) >= SWIPE_THRESHOLD) {
       if (Math.abs(dx) > Math.abs(dy)) {
         applySwipeDirection(dx > 0 ? { x: 1, y: 0 } : { x: -1, y: 0 });
       } else {
         applySwipeDirection(dy > 0 ? { x: 0, y: 1 } : { x: 0, y: -1 });
       }
+      touchSwiped = true;
+      touchExceedsTap = true;
+    } else if (
+      state === 'running' &&
+      touchStartState === 'running' &&
+      touchStartedOnBoard &&
+      !touchSwiped &&
+      !touchExceedsTap &&
+      touchOrigin &&
+      (!e.touches || e.touches.length === 0) &&
+      Math.hypot(endX - touchOrigin.x, endY - touchOrigin.y) < TAP_MAX_DISTANCE
+    ) {
+      if (e.cancelable !== false && typeof e.preventDefault === 'function') {
+        e.preventDefault();
+      }
+      togglePause();
     }
   }
-  touchStart = null;
-  touchSwiped = false;
-}, { passive: true });
+  resetTouchGesture();
+}, { passive: false });
 
 document.addEventListener('touchcancel', () => {
-  touchStart = null;
-  touchSwiped = false;
+  resetTouchGesture();
 }, { passive: true });
+
+if (typeof canvas !== 'undefined' && canvas) {
+  canvas.addEventListener('pointerdown', (e) => {
+    lastCanvasPointerType = e && e.pointerType ? e.pointerType : 'mouse';
+    if (lastCanvasPointerType === 'touch') {
+      canvasPointerDownPos = null;
+    } else if (e && typeof e.clientX === 'number' && typeof e.clientY === 'number') {
+      canvasPointerDownPos = { x: e.clientX, y: e.clientY };
+    } else {
+      canvasPointerDownPos = null;
+    }
+  }, { passive: true });
+
+  canvas.addEventListener('click', (e) => {
+    const pointerType = lastCanvasPointerType;
+    const downPos = canvasPointerDownPos;
+    lastCanvasPointerType = null;
+    canvasPointerDownPos = null;
+    if (state !== 'running') return;
+    if (pointerType === 'touch') return;
+    if (downPos && e && typeof e.clientX === 'number' && typeof e.clientY === 'number') {
+      if (Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) >= TAP_MAX_DISTANCE) {
+        return;
+      }
+    }
+    togglePause();
+  });
+}
 
 syncMuteButton();
 syncLegendToggleUI();

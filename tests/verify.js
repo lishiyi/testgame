@@ -233,6 +233,9 @@ const combinedRepoCode = '"use strict";\n' + scriptPaths
     toggleMobileLegend,
     toggleDpadVisibility,
     syncMuteButton,
+    syncPauseButtons,
+    TAP_MAX_DISTANCE,
+    SWIPE_THRESHOLD,
     registerRocksSmashed,
     applyPowerUp,
     takeDamage,
@@ -1827,7 +1830,129 @@ assert(env.getEl('mode-hard-btn').textContent.includes('🏅'), '困难通关后
   // 静音按钮响应式图标+文字结构
   assert(env.getEl('mute-btn').innerHTML.includes('mute-icon') && env.getEl('mute-btn').innerHTML.includes('音效: 开'));
 
+  // 17. 校验手机端棋盘轻点暂停（位移 < 10px 且不与滑屏冲突）与底部控制栏快捷暂停按钮
+  assert.strictEqual(g.TAP_MAX_DISTANCE, 10, '轻点判定最大位移阈值应为 10px');
+  assert.strictEqual(g.SWIPE_THRESHOLD, 18, '滑屏控蛇阈值应维持 18px，与轻点保留安全死区');
+  assert(indexHtml.includes('class="mobile-control-bar"') && indexHtml.includes('id="mobile-pause-btn"'), '手机端底部控制栏应包含快捷暂停按钮');
+  assert(/\.mobile-pause-btn\s*\{/.test(indexCss) && /\.mobile-pause-btn\.is-paused/.test(indexCss), 'index.css 应定义快捷暂停按钮及其暂停高亮态样式');
+
+  // 17a. 底部快捷暂停按钮在各状态下的可用性与文案同步
+  const mobilePauseEl = env.getEl('mobile-pause-btn');
+  const headerPauseEl = env.getEl('pause-btn');
+  const canvasEl = env.getEl('game-canvas');
+  const boardStageTarget = { closest: (sel) => (sel.includes('.board-stage') ? {} : null) };
+
+  g.startGame();
+  assert.strictEqual(mobilePauseEl.disabled, false, '运行中底部快捷暂停按钮应可点击');
+  assert(mobilePauseEl.textContent.includes('暂停'), '运行中底部按钮应显示暂停');
+  assert.strictEqual(mobilePauseEl.classList.contains('is-paused'), false);
+
+  mobilePauseEl.listeners.click();
+  assert.strictEqual(g.getSnapshot().state, 'paused', '点击底部快捷暂停按钮应暂停游戏');
+  assert(mobilePauseEl.textContent.includes('继续'), '暂停后底部按钮应切换为继续');
+  assert.strictEqual(mobilePauseEl.classList.contains('is-paused'), true, '暂停后底部按钮应点亮 is-paused 提示状态');
+  assert.strictEqual(headerPauseEl.textContent, '继续', '顶部与底部暂停按钮状态应保持同步');
+
+  mobilePauseEl.listeners.click();
+  assert.strictEqual(g.getSnapshot().state, 'running', '再次点击底部快捷暂停按钮应恢复运行');
+  assert(mobilePauseEl.textContent.includes('暂停'));
+  assert.strictEqual(mobilePauseEl.classList.contains('is-paused'), false);
+
+  // 三选一强化弹窗期间禁用快捷暂停，选卡进入透视准备态后恢复可用
+  g.setTestState({ pendingUpgradeLevels: [3] });
+  g.openNextUpgradeChoice();
+  assert.strictEqual(g.getSnapshot().state, 'choosing');
+  assert.strictEqual(mobilePauseEl.disabled, true, '三选一期间底部快捷暂停按钮应禁用');
+  assert.strictEqual(headerPauseEl.disabled, true);
+  g.selectUpgrade(0);
+  assert.strictEqual(g.getSnapshot().state, 'paused');
+  assert.strictEqual(g.getSnapshot().isPostUpgradeReady, true);
+  assert.strictEqual(mobilePauseEl.disabled, false, '透视准备态下允许通过底部按钮立即继续');
+  assert(mobilePauseEl.textContent.includes('继续'));
+  mobilePauseEl.listeners.click();
+  assert.strictEqual(g.getSnapshot().state, 'running', '透视准备态点击底部继续按钮应直接恢复运行');
+
+  // 17b. 运行中轻点棋盘区域（位移 < 10px）暂停并阻止合成穿透点击
+  let tapPrevented = false;
+  env.dispatchDocEvent('touchstart', { touches: [{ clientX: 200, clientY: 200 }], target: canvasEl });
+  env.dispatchDocEvent('touchmove', { touches: [{ clientX: 205, clientY: 206 }], target: canvasEl, preventDefault() {} });
+  env.dispatchDocEvent('touchend', {
+    touches: [],
+    changedTouches: [{ clientX: 205, clientY: 206 }],
+    target: canvasEl,
+    preventDefault: () => { tapPrevented = true; }
+  });
+  assert.strictEqual(g.getSnapshot().state, 'paused', '运行中轻点画布（位移 ~7.8px < 10px）应触发暂停');
+  assert.strictEqual(g.getSnapshot().isPostUpgradeReady, false);
+  assert.strictEqual(tapPrevented, true, '轻点暂停应调用 preventDefault 防止触屏合成 click 穿透误点继续按钮');
+
+  // 无 touchmove 时的轻点 .board-stage 同样触发暂停
+  mobilePauseEl.listeners.click();
+  assert.strictEqual(g.getSnapshot().state, 'running');
+  env.dispatchDocEvent('touchstart', { touches: [{ clientX: 160, clientY: 160 }], target: boardStageTarget });
+  env.dispatchDocEvent('touchend', { touches: [], changedTouches: [{ clientX: 162, clientY: 163 }], target: boardStageTarget });
+  assert.strictEqual(g.getSnapshot().state, 'paused', '无中间 touchmove 时轻点棋盘容器同样应暂停');
+
+  // 17c. 位移 >= 10px（含 10-17px 死区、先滑出又回到起点、快速滑屏无 touchmove、L形连滑）均不应触发暂停
+  mobilePauseEl.listeners.click();
+  g.setTestState({ direction: { x: 1, y: 0 } });
+  env.dispatchDocEvent('touchstart', { touches: [{ clientX: 200, clientY: 200 }], target: canvasEl });
+  env.dispatchDocEvent('touchmove', { touches: [{ clientX: 210, clientY: 200 }], target: canvasEl, preventDefault() {} });
+  env.dispatchDocEvent('touchend', { touches: [], changedTouches: [{ clientX: 210, clientY: 200 }], target: canvasEl });
+  assert.strictEqual(g.getSnapshot().state, 'running', '位移恰好 10px 不应触发暂停');
+  assert.deepStrictEqual(g.getSnapshot().directionQueue, [], '位移 10px 未达 18px 滑屏阈值，也不应误触发转向');
+
+  // 先滑出 14px 再缩回原点，最大位移已达 10px+，不应误判为轻点暂停
+  env.dispatchDocEvent('touchstart', { touches: [{ clientX: 200, clientY: 200 }], target: canvasEl });
+  env.dispatchDocEvent('touchmove', { touches: [{ clientX: 214, clientY: 200 }], target: canvasEl, preventDefault() {} });
+  env.dispatchDocEvent('touchend', { touches: [], changedTouches: [{ clientX: 201, clientY: 200 }], target: canvasEl });
+  assert.strictEqual(g.getSnapshot().state, 'running', '滑动超过 10px 后缩回原点不应误触发暂停');
+
+  // 棋盘内正常滑屏转向（>= 18px）并滑回原点：应正常转向且绝不暂停
+  env.dispatchDocEvent('touchstart', { touches: [{ clientX: 200, clientY: 200 }], target: canvasEl });
+  env.dispatchDocEvent('touchmove', { touches: [{ clientX: 200, clientY: 225 }], target: canvasEl, preventDefault() {} });
+  env.dispatchDocEvent('touchmove', { touches: [{ clientX: 200, clientY: 200 }], target: canvasEl, preventDefault() {} });
+  env.dispatchDocEvent('touchend', { touches: [], changedTouches: [{ clientX: 200, clientY: 200 }], target: canvasEl });
+  assert.strictEqual(g.getSnapshot().state, 'running', '棋盘滑屏转向后即使回到起点也不应暂停');
+  assert.deepStrictEqual(g.getSnapshot().directionQueue, [{ x: 0, y: 1 }], '棋盘滑屏应正常入队转向');
+
+  // 快速滑屏（直接 touchend 无 touchmove）应转向且不暂停
+  g.setTestState({ direction: { x: 1, y: 0 } });
+  env.dispatchDocEvent('touchstart', { touches: [{ clientX: 200, clientY: 200 }], target: canvasEl });
+  env.dispatchDocEvent('touchend', { touches: [], changedTouches: [{ clientX: 200, clientY: 170 }], target: canvasEl });
+  assert.strictEqual(g.getSnapshot().state, 'running', '快速滑屏控蛇不应触发暂停');
+  assert.deepStrictEqual(g.getSnapshot().directionQueue, [{ x: 0, y: -1 }]);
+
+  // 17d. 棋盘外轻点、多指触摸与透视准备态轻点棋盘均不应错误暂停
+  env.dispatchDocEvent('touchstart', { touches: [{ clientX: 20, clientY: 20 }], target: bodyTarget });
+  env.dispatchDocEvent('touchend', { touches: [], changedTouches: [{ clientX: 22, clientY: 22 }], target: bodyTarget });
+  assert.strictEqual(g.getSnapshot().state, 'running', '轻点棋盘外空白区域不应触发暂停');
+
+  env.dispatchDocEvent('touchstart', { touches: [{ clientX: 200, clientY: 200 }], target: canvasEl });
+  env.dispatchDocEvent('touchstart', { touches: [{ clientX: 200, clientY: 200 }, { clientX: 240, clientY: 240 }], target: canvasEl });
+  env.dispatchDocEvent('touchend', { touches: [], changedTouches: [{ clientX: 200, clientY: 200 }], target: canvasEl });
+  assert.strictEqual(g.getSnapshot().state, 'running', '双指触摸不应误触发轻点暂停');
+
+  // 17e. 桌面端鼠标点击画布（非 touch pointerType 且位移 < 10px）可暂停，拖拽或 touch 合成 click 不误触
+  canvasEl.listeners.pointerdown({ pointerType: 'mouse', clientX: 120, clientY: 120 });
+  canvasEl.listeners.click({ clientX: 123, clientY: 124 });
+  assert.strictEqual(g.getSnapshot().state, 'paused', '非触屏鼠标轻点画布应可暂停');
+  mobilePauseEl.listeners.click();
+  canvasEl.listeners.pointerdown({ pointerType: 'mouse', clientX: 120, clientY: 120 });
+  canvasEl.listeners.click({ clientX: 135, clientY: 120 });
+  assert.strictEqual(g.getSnapshot().state, 'running', '鼠标拖拽位移 >= 10px 不应暂停');
+  canvasEl.listeners.pointerdown({ pointerType: 'touch', clientX: 120, clientY: 120 });
+  canvasEl.listeners.click({ clientX: 120, clientY: 120 });
+  assert.strictEqual(g.getSnapshot().state, 'running', '触屏 pointerType 不应由 click 监听器重复触发');
+
+  // 游戏结束时禁用底部快捷暂停按钮
+  g.setTestState({ lives: 1, invulnTimer: 0, shieldTimer: 0 });
+  g.takeDamage(10, 10, 'wall');
+  assert.strictEqual(g.getSnapshot().state, 'gameover');
+  assert.strictEqual(mobilePauseEl.disabled, true, '游戏结束后底部快捷暂停按钮应禁用');
+  assert.strictEqual(mobilePauseEl.classList.contains('is-paused'), false);
+
   g.gameLoop(1500);
   assert.strictEqual(env.getSaveDepth(), 0, 'Canvas save/restore 深度必须归零');
-  console.log('✓ 全部仓库模块自动化回归测试通过！（含全部手机端单屏 UI 优化 + 玩法与平衡回归）');
+  console.log('✓ 全部仓库模块自动化回归测试通过！（含手机端轻点棋盘暂停/底部快捷暂停 + 单屏 UI + 玩法与平衡回归）');
 })();

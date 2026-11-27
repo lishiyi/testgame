@@ -1402,11 +1402,20 @@ kbd {
 }
 
 .mobile-control-hint {
-  font-size: 0.72rem;
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 0.7rem;
   color: var(--text-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.mobile-control-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .dpad-toggle-btn {
@@ -1416,11 +1425,14 @@ kbd {
   color: var(--text-secondary);
   border: 1px solid var(--border-subtle);
   border-radius: 6px;
-  padding: 4px 9px;
+  min-height: 32px;
+  padding: 5px 9px;
   font-size: 0.72rem;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
+  touch-action: manipulation;
+  user-select: none;
   transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
 
@@ -1433,6 +1445,52 @@ kbd {
   color: var(--accent-primary);
   border-color: hsla(152, 58%, 46%, 0.55);
   background-color: hsla(152, 42%, 14%, 0.65);
+}
+
+.mobile-pause-btn {
+  appearance: none;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 32px;
+  min-width: 70px;
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 5px 11px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 2px 0 hsl(150, 10%, 8%);
+  touch-action: manipulation;
+  user-select: none;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.08s ease, box-shadow 0.08s ease;
+}
+
+.mobile-pause-btn:hover:not(:disabled) {
+  background-color: hsl(150, 8%, 24%);
+  border-color: hsla(152, 58%, 46%, 0.55);
+}
+
+.mobile-pause-btn:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: 0 1px 0 hsl(150, 10%, 8%);
+}
+
+.mobile-pause-btn.is-paused:not(:disabled) {
+  color: hsl(152, 90%, 74%);
+  background-color: hsla(152, 44%, 17%, 0.9);
+  border-color: hsla(152, 68%, 52%, 0.75);
+}
+
+.mobile-pause-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  box-shadow: none;
 }
 
 .dpad.dpad-hidden {
